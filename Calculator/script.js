@@ -6,9 +6,23 @@ let currentInput = '0';
 let previousInput = '';
 let operator = null;
 let shouldResetScreen = false;
+let isPercentage = false;
+let historyExpression = '';
+
+function getOperatorSymbol(op) {
+  if (op === '*') return '×';
+  if (op === '/') return '÷';
+  if (op === '-') return '−';
+  return op;
+}
+
+function roundResult(num) {
+  if (!Number.isFinite(num)) return num;
+  return Math.round(num * 1e10) / 1e10;
+}
 
 function updateDisplay() {
-  display.value = currentInput;
+  display.value = isPercentage ? `${currentInput}%` : currentInput;
 }
 
 function clearAll() {
@@ -16,6 +30,8 @@ function clearAll() {
   previousInput = '';
   operator = null;
   shouldResetScreen = false;
+  isPercentage = false;
+  historyExpression = '';
   historyText.textContent = '';
   updateDisplay();
 }
@@ -24,6 +40,9 @@ function clearLast() {
   if (currentInput === 'Error' || shouldResetScreen) {
     currentInput = '0';
     shouldResetScreen = false;
+    isPercentage = false;
+  } else if (isPercentage) {
+    isPercentage = false;
   } else if (currentInput.length > 1) {
     currentInput = currentInput.slice(0, -1);
   } else {
@@ -35,11 +54,13 @@ function clearLast() {
 function appendNumber(value) {
   if (currentInput === 'Error') {
     currentInput = '0';
+    isPercentage = false;
   }
 
-  if (shouldResetScreen) {
+  if (shouldResetScreen || isPercentage) {
     currentInput = '0';
     shouldResetScreen = false;
+    isPercentage = false;
   }
 
   // Prevent multiple decimal points in the same number
@@ -56,62 +77,76 @@ function appendNumber(value) {
   updateDisplay();
 }
 
+function applyPercentage() {
+  if (currentInput === 'Error' || isPercentage) {
+    return;
+  }
+
+  // If an operator was just pressed without a second operand, do not apply %
+  if (operator !== null && shouldResetScreen) {
+    return;
+  }
+
+  isPercentage = true;
+  updateDisplay();
+}
+
 function chooseOperator(op) {
+  if (op === '%') {
+    applyPercentage();
+    return;
+  }
+
   if (currentInput === 'Error') {
     return;
   }
 
-  // Handle percentage: if dividing (e.g., 664 ÷ 800 %), compute (num1 / num2) * 100
-  if (op === '%') {
-    if (operator === '/' && !shouldResetScreen) {
-      const num1 = parseFloat(previousInput);
-      const num2 = parseFloat(currentInput);
+  if (operator !== null && !shouldResetScreen) {
+    const rightOperand = isPercentage ? `${currentInput}%` : currentInput;
+    historyExpression = historyExpression
+      ? `${historyExpression} ${rightOperand} ${getOperatorSymbol(op)}`
+      : `${previousInput} ${getOperatorSymbol(operator)} ${rightOperand} ${getOperatorSymbol(op)}`;
 
-      if (isNaN(num1) || isNaN(num2)) {
-        currentInput = 'Error';
-        updateDisplay();
-        return;
-      }
-
-      if (num2 === 0) {
-        currentInput = 'Error';
-        historyText.textContent = 'Cannot divide by zero';
-        operator = null;
-        shouldResetScreen = true;
-        updateDisplay();
-        return;
-      }
-
-      const result = Math.round(((num1 / num2) * 100) * 100000000) / 100000000;
-      historyText.textContent = `${previousInput} ÷ ${currentInput} % =`;
-      currentInput = String(result);
-      operator = null;
-      shouldResetScreen = true;
-      updateDisplay();
+    calculate(true);
+    if (currentInput === 'Error') {
+      historyExpression = '';
       return;
     }
-
-    const num = parseFloat(currentInput);
-    if (!isNaN(num)) {
-      currentInput = String(num / 100);
-      updateDisplay();
-    }
-    return;
-  }
-
-  if (operator !== null && !shouldResetScreen) {
-    calculate();
+  } else if (operator !== null && shouldResetScreen) {
+    // Replace the last operator in historyExpression
+    historyExpression = historyExpression.slice(0, -1) + getOperatorSymbol(op);
+  } else {
+    historyExpression = `${currentInput} ${getOperatorSymbol(op)}`;
   }
 
   previousInput = currentInput;
   operator = op;
   shouldResetScreen = true;
+  isPercentage = false;
 
-  const symbol = op === '*' ? '×' : op === '/' ? '÷' : op;
-  historyText.textContent = `${previousInput} ${symbol}`;
+  historyText.textContent = historyExpression;
 }
 
-function calculate() {
+function calculate(isChained = false) {
+  // Case 1: Standalone percentage (e.g., 60% = 0.6)
+  if (operator === null && isPercentage) {
+    const num = parseFloat(currentInput);
+    if (isNaN(num)) {
+      currentInput = 'Error';
+      isPercentage = false;
+      updateDisplay();
+      return;
+    }
+
+    const result = roundResult(num / 100);
+    historyText.textContent = `${currentInput}% =`;
+    currentInput = String(result);
+    isPercentage = false;
+    shouldResetScreen = true;
+    updateDisplay();
+    return;
+  }
+
   if (operator === null || shouldResetScreen) {
     return;
   }
@@ -121,38 +156,68 @@ function calculate() {
 
   if (isNaN(num1) || isNaN(num2)) {
     currentInput = 'Error';
+    isPercentage = false;
     updateDisplay();
     return;
   }
 
   let result;
 
-  if (operator === '+') {
-    result = num1 + num2;
-  } else if (operator === '-') {
-    result = num1 - num2;
-  } else if (operator === '*') {
-    result = num1 * num2;
-  } else if (operator === '/') {
-    if (num2 === 0) {
-      currentInput = 'Error';
-      historyText.textContent = 'Cannot divide by zero';
-      operator = null;
-      shouldResetScreen = true;
-      updateDisplay();
-      return;
+  if (isPercentage) {
+    // Context-aware percentage calculation
+    if (operator === '+') {
+      result = num1 + (num1 * num2) / 100;
+    } else if (operator === '-') {
+      result = num1 - (num1 * num2) / 100;
+    } else if (operator === '*') {
+      result = num1 * (num2 / 100);
+    } else if (operator === '/') {
+      if (num2 === 0) {
+        currentInput = 'Error';
+        historyText.textContent = 'Cannot divide by zero';
+        operator = null;
+        isPercentage = false;
+        shouldResetScreen = true;
+        updateDisplay();
+        return;
+      }
+      result = num1 / (num2 / 100);
     }
-    result = num1 / num2;
+  } else {
+    // Standard arithmetic
+    if (operator === '+') {
+      result = num1 + num2;
+    } else if (operator === '-') {
+      result = num1 - num2;
+    } else if (operator === '*') {
+      result = num1 * num2;
+    } else if (operator === '/') {
+      if (num2 === 0) {
+        currentInput = 'Error';
+        historyText.textContent = 'Cannot divide by zero';
+        operator = null;
+        shouldResetScreen = true;
+        updateDisplay();
+        return;
+      }
+      result = num1 / num2;
+    }
   }
 
-  // Round floating point precision issues (e.g. 0.1 + 0.2)
-  result = Math.round(result * 100000000) / 100000000;
+  result = roundResult(result);
 
-  const symbol = operator === '*' ? '×' : operator === '/' ? '÷' : operator;
-  historyText.textContent = `${previousInput} ${symbol} ${currentInput} =`;
+  const symbol = getOperatorSymbol(operator);
+  const rightOperand = isPercentage ? `${currentInput}%` : currentInput;
+  if (!isChained) {
+    historyText.textContent = historyExpression
+      ? `${historyExpression} ${rightOperand} =`
+      : `${previousInput} ${symbol} ${rightOperand} =`;
+    historyExpression = '';
+  }
 
   currentInput = String(result);
   operator = null;
+  isPercentage = false;
   shouldResetScreen = true;
   updateDisplay();
 }
