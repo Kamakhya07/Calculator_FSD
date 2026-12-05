@@ -61,8 +61,36 @@ function chooseOperator(op) {
     return;
   }
 
-  // Handle percentage directly on the current number
+  // Handle percentage: if dividing (e.g., 664 ÷ 800 %), compute (num1 / num2) * 100
   if (op === '%') {
+    if (operator === '/' && !shouldResetScreen) {
+      const num1 = parseFloat(previousInput);
+      const num2 = parseFloat(currentInput);
+
+      if (isNaN(num1) || isNaN(num2)) {
+        currentInput = 'Error';
+        updateDisplay();
+        return;
+      }
+
+      if (num2 === 0) {
+        currentInput = 'Error';
+        historyText.textContent = 'Cannot divide by zero';
+        operator = null;
+        shouldResetScreen = true;
+        updateDisplay();
+        return;
+      }
+
+      const result = Math.round(((num1 / num2) * 100) * 100000000) / 100000000;
+      historyText.textContent = `${previousInput} ÷ ${currentInput} % =`;
+      currentInput = String(result);
+      operator = null;
+      shouldResetScreen = true;
+      updateDisplay();
+      return;
+    }
+
     const num = parseFloat(currentInput);
     if (!isNaN(num)) {
       currentInput = String(num / 100);
